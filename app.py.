@@ -1,0 +1,386 @@
+
+import streamlit as st
+import json
+import os
+from datetime import date, timedelta
+from collections import defaultdict
+
+st.set_page_config(
+    page_title="SmartStep",
+    page_icon="👟",
+    layout="centered"
+)
+
+DATA_FILE = "smartstep_history.json"
+SETTINGS_FILE = "smartstep_settings.json"
+
+BG = "#101410"
+CARD = "#1B241C"
+GREEN = "#39FF14"
+GREY = "#A5B0A5"
+
+st.markdown(f"""
+<style>
+.stApp {{
+    background: {BG};
+    color: white;
+}}
+.block-container {{
+    max-width: 650px;
+    padding-top: 2rem;
+}}
+h1, h2, h3, p, label {{
+    color: white !important;
+}}
+.step-card {{
+    background: {CARD};
+    border-radius: 22px;
+    padding: 22px;
+    text-align: center;
+    margin: 12px 0;
+}}
+.step-circle {{
+    width: 215px;
+    height: 215px;
+    border-radius: 50%;
+    margin: 15px auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: conic-gradient(
+        {GREEN} var(--progress),
+        #344034 0deg
+    );
+}}
+.inner-circle {{
+    width: 185px;
+    height: 185px;
+    border-radius: 50%;
+    background: {BG};
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+}}
+.step-number {{
+    font-size: 38px;
+    font-weight: bold;
+    color: white;
+}}
+.small-text {{
+    color: {GREY};
+    font-size: 13px;
+}}
+div.stButton > button {{
+    background: {GREEN};
+    color: black;
+    border-radius: 12px;
+    border: none;
+    font-weight: bold;
+    min-height: 45px;
+    width: 100%;
+}}
+div[data-testid="stMetric"] {{
+    background: {CARD};
+    padding: 14px;
+    border-radius: 14px;
+}}
+</style>
+""", unsafe_allow_html=True)
+
+
+def load_json(filename, default):
+    if os.path.exists(filename):
+        try:
+            with open(filename, "r") as f:
+                return json.load(f)
+        except:
+            return default
+    return default
+
+
+def save_data():
+    with open(DATA_FILE, "w") as f:
+        json.dump(st.session_state.history, f)
+
+
+if "history" not in st.session_state:
+    st.session_state.history = load_json(DATA_FILE, {})
+
+if "settings" not in st.session_state:
+    st.session_state.settings = load_json(
+        SETTINGS_FILE, {"goal": 5000}
+    )
+
+if "last_entry" not in st.session_state:
+    st.session_state.last_entry = None
+
+
+history = st.session_state.history
+goal = int(st.session_state.settings.get("goal", 5000))
+today = date.today().isoformat()
+
+
+def daily_steps(day):
+    return sum(history.get(day, []))
+
+
+def all_days():
+    return sorted(history.keys())
+
+
+def streak_count():
+    count = 0
+    current = date.today()
+
+    while True:
+        key = current.isoformat()
+        if daily_steps(key) >= goal:
+            count += 1
+            current -= timedelta(days=1)
+        else:
+            break
+
+    return count
+
+
+def longest_streak():
+    dates = sorted(
+        date.fromisoformat(d)
+        for d in history
+        if daily_steps(d) >= goal
+    )
+
+    longest = 0
+    current = 0
+    previous = None
+
+    for d in dates:
+        if previous and d == previous + timedelta(days=1):
+            current += 1
+        else:
+            current = 1
+
+        longest = max(longest, current)
+        previous = d
+
+    return longest
+
+
+# HEADER
+st.markdown("# 👟 SmartStep")
+st.caption("YOUR WALKING PROGRESS, ONE STEP AT A TIME")
+
+steps = daily_steps(today)
+progress = min(steps / goal, 1.0) if goal else 0
+degrees = int(progress * 360)
+
+# TODAY'S CIRCLE
+st.markdown(f"""
+<div class="step-card">
+    <div class="small-text">TODAY'S STEPS</div>
+    <div class="step-circle"
+         style="--progress: {degrees}deg;">
+        <div class="inner-circle">
+            <div class="step-number">{steps:,}</div>
+            <div class="small-text">STEPS</div>
+        </div>
+    </div>
+    <div class="small-text">Daily Goal: {goal:,} steps</div>
+</div>
+""", unsafe_allow_html=True)
+
+# SHOE READING
+st.markdown("### 👟 Enter Shoe Reading")
+st.caption("Enter the number displayed on your mechanical shoe counter.")
+
+reading = st.number_input(
+    "Shoe reading (1–1,000)",
+    min_value=1,
+    max_value=1000,
+    value=100,
+    step=1
+)
+
+if st.button("＋ Add Shoe Reading"):
+    history.setdefault(today, []).append(int(reading))
+    st.session_state.last_entry = {
+        "date": today,
+        "value": int(reading)
+    }
+    save_data()
+    st.success("Shoe reading saved!")
+    st.rerun()
+
+if st.button("↶ Undo Last Entry"):
+    last = st.session_state.last_entry
+    if last:
+        day = last["date"]
+        if history.get(day):
+            history[day].pop()
+            if not history[day]:
+                del history[day]
+            save_data()
+            st.session_state.last_entry = None
+            st.success("Last entry undone.")
+            st.rerun()
+    else:
+        st.info("There is no recent entry to undo.")
+
+# DISTANCE AND CALORIES
+distance = steps * 0.0007
+calories = steps * 0.04
+
+st.markdown("### 📊 Today's Activity")
+c1, c2 = st.columns(2)
+
+with c1:
+    st.metric("Distance", f"{distance:.2f} KM")
+
+with c2:
+    st.metric("Estimated Calories", f"{calories:.1f} kcal")
+
+# GOAL PROGRESS
+st.markdown("### 🎯 Daily Goal")
+st.progress(progress)
+st.write(f"{steps:,} / {goal:,} steps")
+
+if steps >= goal:
+    st.success("🎉 Daily goal completed!")
+else:
+    st.info(f"{goal - steps:,} more steps to reach your goal.")
+
+# ACHIEVEMENTS
+st.markdown("### 🏆 Achievements")
+
+if steps >= 10000:
+    st.success("10,000 Steps Champion!")
+elif steps >= 5000:
+    st.success("5,000 Steps Achievement!")
+elif steps >= 1000:
+    st.success("1,000 Steps Achievement!")
+else:
+    st.write("Keep going! Your next milestone is 1,000 steps.")
+
+# MORE FEATURES
+st.markdown("---")
+st.markdown("## ✨ More Features")
+
+# HISTORY
+with st.expander("📅 Daily History"):
+    if history:
+        for day in sorted(history.keys(), reverse=True):
+            total = daily_steps(day)
+            st.write(
+                f"**{day}** — {total:,} steps | "
+                f"{total * 0.0007:.2f} KM"
+            )
+    else:
+        st.write("No records yet.")
+
+# WEEKLY REPORT
+with st.expander("📈 Weekly Report"):
+    weekly = []
+    for i in range(6, -1, -1):
+        d = date.today() - timedelta(days=i)
+        weekly.append((d.strftime("%a"), daily_steps(d.isoformat())))
+
+    total_week = sum(v for _, v in weekly)
+    st.metric("Total Weekly Steps", f"{total_week:,}")
+    st.metric("Daily Average", f"{total_week / 7:.0f}")
+
+    st.bar_chart(
+        {name: value for name, value in weekly}
+    )
+
+# MONTHLY REPORT
+with st.expander("🗓️ Monthly Report"):
+    month = date.today().strftime("%Y-%m")
+    monthly_values = {
+        d: daily_steps(d)
+        for d in history
+        if d.startswith(month)
+    }
+
+    month_total = sum(monthly_values.values())
+    st.metric("Monthly Steps", f"{month_total:,}")
+
+    if monthly_values:
+        st.metric(
+            "Monthly Daily Average",
+            f"{month_total / date.today().day:.0f}"
+        )
+        st.write("Daily records:")
+        for d in sorted(monthly_values):
+            st.write(f"{d}: {monthly_values[d]:,} steps")
+    else:
+        st.write("No records this month yet.")
+
+# PERSONAL BEST
+with st.expander("🥇 Personal Best & Lifetime Stats"):
+    totals = {d: daily_steps(d) for d in history}
+    lifetime = sum(totals.values())
+
+    st.metric("Lifetime Steps", f"{lifetime:,}")
+    st.metric("Lifetime Distance", f"{lifetime * 0.0007:.2f} KM")
+    st.metric("Best Day", f"{max(totals.values(), default=0):,} steps")
+    st.metric("Goal Completion Days", sum(
+        1 for value in totals.values() if value >= goal
+    ))
+
+    st.metric("Current Streak", f"{streak_count()} days")
+    st.metric("Longest Streak", f"{longest_streak()} days")
+
+# BADGES
+with st.expander("🎖️ Milestone Badges"):
+    milestones = [1000, 5000, 10000, 50000]
+    lifetime = sum(daily_steps(d) for d in history)
+
+    for milestone in milestones:
+        if lifetime >= milestone:
+            st.success(f"🏅 {milestone:,} lifetime steps achieved")
+        else:
+            st.write(f"🔒 {milestone:,} lifetime steps")
+
+    streak = longest_streak()
+    for days in [3, 7, 14, 30]:
+        if streak >= days:
+            st.success(f"🔥 {days}-day streak badge")
+        else:
+            st.write(f"🔒 {days}-day streak badge")
+
+# CHANGE GOAL
+with st.expander("⚙️ Change Daily Goal"):
+    new_goal = st.number_input(
+        "Daily step goal",
+        min_value=500,
+        max_value=50000,
+        value=goal,
+        step=500
+    )
+
+    if st.button("Save Daily Goal"):
+        st.session_state.settings["goal"] = int(new_goal)
+        with open(SETTINGS_FILE, "w") as f:
+            json.dump(st.session_state.settings, f)
+        st.success("Daily goal updated!")
+        st.rerun()
+
+# RESET
+with st.expander("🗑️ Reset App Data"):
+    st.warning("This will permanently clear your saved records.")
+    confirm = st.checkbox("I understand and want to reset my data.")
+
+    if st.button("Reset All Data"):
+        if confirm:
+            st.session_state.history = {}
+            st.session_state.last_entry = None
+            save_data()
+            st.success("App data reset.")
+            st.rerun()
+        else:
+            st.error("Please tick the confirmation box first.")
+
+st.markdown("---")
+st.caption("SMARTSTEP | Every step counts 💚")
+st.caption("Distance and calorie values are estimates.")
